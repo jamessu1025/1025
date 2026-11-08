@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>overhead_sim</name>
+  <version>0.1.0</version>
+  <description>Gazebo Classic 模擬：空拍相機 + 車頂 ArUco + 車上深度相機，接在 turtlebot3_manipulation 上</description>
+  <maintainer email="1003company@gmail.com">Haha</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>turtlebot3_manipulation_bringup</exec_depend>
+  <exec_depend>turtlebot3_manipulation_description</exec_depend>
+  <exec_depend>gazebo_ros</exec_depend>
+  <exec_depend>gazebo_plugins</exec_depend>
+  <exec_depend>xacro</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

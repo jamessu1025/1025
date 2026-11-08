@@ -5,12 +5,13 @@
      3. 真實位置 /sim/ground_truth：拿來對空拍定位的答案
 
      用法：在 turtlebot3_manipulation.urdf.xacro 的 </robot> 前面加兩行
-       <xacro:include filename="(這個檔的完整路徑)"/>
-       <xacro:overhead_sim_addon prefix="$(arg prefix)" mesh_dir="(sim 資料夾)/models/aruco_marker/meshes"/>
+       <xacro:include filename="$(find overhead_sim)/urdf/overhead_sim_addon.urdf.xacro"/>
+       <xacro:overhead_sim_addon prefix="$(arg prefix)"/>
      只在模擬時加：實車上 link1 → usb_cam_optical_frame 已經由 camera_to_arm_tf 發布，兩邊都發會打架。 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="overhead_sim_mesh_dir" value="$(find overhead_sim)/models/aruco_marker/meshes"/>
   <xacro:macro name="overhead_sim_addon"
-               params="prefix mesh_dir marker_x:=-0.024 marker_y:=0.0 marker_z:=0.140 marker_size:=0.075">
+               params="prefix mesh_dir:=${overhead_sim_mesh_dir} marker_x:=-0.024 marker_y:=0.0 marker_z:=0.140 marker_size:=0.075">
 
     <!-- 1. ArUco：預設貼在光達上面（base_link 的 (-0.024, 0, 0.140)），離地 0.15 m → overhead_pose 的 car_height:=0.15
          marker_size 含白邊：黑框 6 cm → 0.075；想試 12 cm → 0.15。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 產生 worlds/overhead_field.world（Gazebo Classic，給 turtlebot3_manipulation 的 gazebo.launch.py 用）。要改障礙物位置、大小就改下面的表，再跑：python3 make_world.py
+# 產生 worlds/overhead_field.world（Gazebo Classic，給 turtlebot3_manipulation 的 gazebo.launch.py 用）。要改障礙物位置、大小就改下面的表，再跑：python3 scripts/make_world.py
 import os
 
 boxes = [  # (名字, x, y, 長, 寬, 高, 顏色 RGBA)；紅色 = 障礙物，之後從空拍畫面用顏色找出來
@@ -62,7 +62,7 @@ world = f"""<?xml version="1.0"?>
 {objs}  </world>
 </sdf>
 """
-here = os.path.dirname(os.path.abspath(__file__))
+here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 套件根目錄
 with open(os.path.join(here, "worlds", "overhead_field.world"), "w") as f:
     f.write(world)
 print("寫好 worlds/overhead_field.world")
