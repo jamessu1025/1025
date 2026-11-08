@@ -1,0 +1,77 @@
+<?xml version="1.0"?>
+<!-- 模擬用的附加零件，接在 TurtleBot3 Waffle Pi + OpenManipulator-X 上（Gazebo Classic）
+     1. 車頂 ArUco（DICT_6X6_250 ID 1，黑框 6 cm）：給空拍定位看
+     2. USB 相機：用深度相機代替「Logitech + DA3」，位置角度照實車的 camera_to_arm_tf（link1 → usb_cam_optical_frame）
+     3. 真實位置 /sim/ground_truth：拿來對空拍定位的答案
+
+     用法：在 turtlebot3_manipulation.urdf.xacro 的 </robot> 前面加兩行
+       <xacro:include filename="(這個檔的完整路徑)"/>
+       <xacro:overhead_sim_addon prefix="$(arg prefix)" mesh_dir="(sim 資料夾)/models/aruco_marker/meshes"/>
+     只在模擬時加：實車上 link1 → usb_cam_optical_frame 已經由 camera_to_arm_tf 發布，兩邊都發會打架。 -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="overhead_sim_addon"
+               params="prefix mesh_dir marker_x:=-0.024 marker_y:=0.0 marker_z:=0.140 marker_size:=0.075">
+
+    <!-- 1. ArUco：預設貼在光達上面（base_link 的 (-0.024, 0, 0.140)），離地 0.15 m → overhead_pose 的 car_height:=0.15
+         marker_size 含白邊：黑框 6 cm → 0.075；想試 12 cm → 0.15。
+         貼圖上方朝車尾（跟實車一樣，紅膠帶那邊是車尾），所以 heading_offset_deg 維持 180 -->
+    <joint name="${prefix}aruco_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}aruco_link"/>
+      <origin xyz="${marker_x} ${marker_y} ${marker_z}" rpy="0 0 ${pi/2}"/>
+    </joint>
+    <link name="${prefix}aruco_link">
+      <visual>
+        <geometry><mesh filename="file://${mesh_dir}/aruco_1.dae" scale="${marker_size} ${marker_size} 1"/></geometry>
+      </visual>
+    </link>
+
+    <!-- 2. USB 相機。Gazebo 的相機看自己的 +x，所以分兩個 frame：
+         usb_cam_link（x 往前，給 Gazebo 用）→ usb_cam_optical_frame（z 往前、x 往右、y 往下，跟實車同名）
+         usb_cam_link 的角度是從實車 TF 的四元數 (-0.4792, 0.6064, -0.4891, 0.4043) 換算的：
+         roll 1.3°、pitch 11.2°（往下）、yaw −12.1°（往右） -->
+    <joint name="${prefix}usb_cam_joint" type="fixed">
+      <parent link="${prefix}link1"/>
+      <child link="${prefix}usb_cam_link"/>
+      <origin xyz="0.135 0.048 0.077" rpy="0.0220 0.1959 -0.2113"/>
+    </joint>
+    <link name="${prefix}usb_cam_link"/>
+    <joint name="${prefix}usb_cam_optical_joint" type="fixed">
+      <parent link="${prefix}usb_cam_link"/>
+      <child link="${prefix}usb_cam_optical_frame"/>
+      <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+    </joint>
+    <link name="${prefix}usb_cam_optical_frame"/>
+
+    <!-- 寬 640、fx ≈ 507 → 水平視角 2·atan(320/507) = 1.125 rad（±32°），跟實車一樣
+         發布：/usb_cam/depth/image_raw（32FC1，公尺）、/usb_cam/camera_info -->
+    <gazebo reference="${prefix}usb_cam_link">
+      <sensor type="depth" name="usb_depth">
+        <update_rate>10</update_rate>
+        <camera>
+          <horizontal_fov>1.125</horizontal_fov>
+          <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+          <clip><near>0.05</near><far>5.0</far></clip>
+        </camera>
+        <plugin name="usb_depth_driver" filename="libgazebo_ros_camera.so">
+          <ros><namespace>/</namespace></ros>
+          <camera_name>usb_cam</camera_name>
+          <frame_name>${prefix}usb_cam_optical_frame</frame_name>
+          <min_depth>0.05</min_depth>
+          <max_depth>5.0</max_depth>
+        </plugin>
+      </sensor>
+    </gazebo>
+
+    <!-- 3. 真實位置（上帝視角）：base_footprint 在世界座標的位置 → /sim/ground_truth -->
+    <gazebo>
+      <plugin name="ground_truth" filename="libgazebo_ros_p3d.so">
+        <ros><namespace>/sim</namespace><remapping>odom:=ground_truth</remapping></ros>
+        <body_name>${prefix}base_footprint</body_name>
+        <frame_name>world</frame_name>
+        <update_rate>30</update_rate>
+      </plugin>
+    </gazebo>
+
+  </xacro:macro>
+</robot>
