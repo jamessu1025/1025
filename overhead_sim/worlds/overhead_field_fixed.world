@@ -1,15 +1,15 @@
 <?xml version="1.0"?>
-<!-- 空拍定位 + 避障 的模擬場地（Gazebo Classic 11）
-     場地座標 = Gazebo 世界座標：原點在空拍相機正下方，x 往畫面右、y 往畫面上
-     → 跟 overhead_pose 的「固定相機模式」(cam_height:=2.5) 定義一樣，可以直接跟 /sim/ground_truth 比
-     這個檔是 make_world.py 產生的，要改障礙物就改那邊再跑一次 -->
+<!-- 空拍定位 + 避障 的模擬場地（Gazebo Classic 11）：固定空拍相機
+     場地座標 = Gazebo 世界座標：原點在場地中央，x 往畫面右、y 往畫面上，可以直接跟 /sim/ground_truth 比
+     地上四個角標記 ID 10~13 的中心：corner_xy:="[-1.3,-0.7, 1.3,-0.7, -1.3,0.7, 1.3,0.7]"
+     這個檔是 scripts/make_world.py 產生的，要改就改那邊再跑一次 -->
 <sdf version="1.6">
   <world name="overhead_field">
     <include><uri>model://ground_plane</uri></include>
     <include><uri>model://sun</uri></include>
     <physics type="ode"><max_step_size>0.001</max_step_size><real_time_factor>1</real_time_factor><real_time_update_rate>1000</real_time_update_rate></physics>
 
-    <!-- 空拍相機（代替 iPad）：2.5 m 高、朝正下方。
+    <!-- 固定空拍相機（代替 iPad）：2.5 m 高、朝正下方。
          姿態 (0, 90°, 90°)：Gazebo 相機看自己的 +x、畫面上方是自己的 +z；
          先 pitch 90° 讓它朝下，再 yaw 90° 讓畫面右 = 世界 +x、畫面上 = 世界 +y
          內參：寬 1280、水平視角 1.2 rad → fx = 640 / tan(0.6) = 935.5，cx = 640，cy = 360
@@ -55,5 +55,9 @@
     <model name="wall_w"><static>true</static><pose>-1.52 0.0 0.075 0 0 0</pose>
       <link name="l"><collision name="c"><geometry><box><size>0.04 1.8 0.15</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.04 1.8 0.15</size></box></geometry><material><ambient>0.9 0.9 0.3 1</ambient><diffuse>0.9 0.9 0.3 1</diffuse></material></visual></link></model>
+    <include><uri>model://aruco_10</uri><name>aruco_10</name><pose>-1.3 -0.7 0 0 0 0</pose></include>
+    <include><uri>model://aruco_11</uri><name>aruco_11</name><pose>1.3 -0.7 0 0 0 0</pose></include>
+    <include><uri>model://aruco_12</uri><name>aruco_12</name><pose>-1.3 0.7 0 0 0 0</pose></include>
+    <include><uri>model://aruco_13</uri><name>aruco_13</name><pose>1.3 0.7 0 0 0 0</pose></include>
   </world>
 </sdf>

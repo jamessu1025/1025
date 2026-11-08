@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="aruco_13"><static>true</static>
+    <link name="l"><visual name="v"><pose>0 0 0.001 0 0 0</pose>
+      <geometry><mesh><uri>model://aruco_13/meshes/aruco_13.dae</uri><scale>0.11249999999999999 0.11249999999999999 1</scale></mesh></geometry>
+    </visual></link></model>
+</sdf>
