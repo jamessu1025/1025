@@ -80,7 +80,7 @@ private:
   // [tb3m_ws patch] only send commands when they change
   std::vector<double> last_wheel_cmd_, last_joint_cmd_;
   double last_gripper_cmd_ = 0.0;
-  bool have_last_arm_cmd_ = false, have_last_wheel_cmd_ = false;
+  bool have_last_arm_cmd_ = false, have_last_wheel_cmd_ = false, have_last_gripper_cmd_ = false;
   std::chrono::steady_clock::time_point last_hb_time_{}, last_wheel_time_{};
 
   std::array<int32_t, 4> joints_acceleration_;

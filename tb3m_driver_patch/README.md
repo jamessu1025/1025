@@ -1,11 +1,11 @@
-# 加速版 turtlebot3_manipulation_hardware（2026-11-29，第 2 版）
+# 加速版 turtlebot3_manipulation_hardware（第 2 版，✅ 實測成功版）
 
 這是 ROBOTIS 官方 `turtlebot3_manipulation_hardware` 2.2.1 的修改版。
 來源：https://github.com/ROBOTIS-GIT/turtlebot3_manipulation （branch `humble`，commit `814f140`），授權 Apache-2.0（見 `LICENSE`）。
 
-⚠️ 狀態：第 2 版已在 Pi 上編譯成功，**還沒在實車上測過**。
+✅ 狀態：第 2 版已在實車上測試成功（2026-11-29）：`/joint_states` 從 **4.5 Hz → 20 幾 Hz**，沒有崩潰。
 
-第 1 版（把關節＋夾爪＋旗標合成一次 22 bytes 寫入）在實車上崩潰：先出現 `There is no status packet!`，接著 `stack smashing detected`。推測是 OpenCR 處理大封包太慢，回覆遲到後被下一次通訊誤收。第 2 版拿掉合併寫入，`opencr.cpp`／`opencr.hpp` 已還原成原廠。
+第 1 版（把關節＋夾爪＋旗標合成一次 22 bytes 寫入）在實車上崩潰：先出現 `There is no status packet!`，接著 `stack smashing detected`。推測是 OpenCR 處理大封包太慢，回覆遲到後被下一次通訊誤收。**請勿使用第 1 版。** 第 2 版拿掉合併寫入，`opencr.cpp`／`opencr.hpp` 已還原成原廠。
 
 ## 為什麼原廠版慢
 Pi 跟 OpenCR 每次通訊（一問一答）約 31 ms。原廠驅動每一輪控制固定通訊 7 次：
@@ -25,7 +25,7 @@ Pi 跟 OpenCR 每次通訊（一問一答）約 31 ms。原廠驅動每一輪控
 
 改過的地方都有 `[tb3m_ws patch]` 註解。單獨的差異檔：`tb3m_write_only_on_change.patch`。
 
-預估：手臂靜止約 15–30 Hz，手臂在動約 10 Hz（實際要測）。
+實測：`/joint_states` 約 20 幾 Hz（原廠 4.5 Hz）。
 
 ## 在 Pi 上安裝
 ```
@@ -41,7 +41,7 @@ source /opt/ros/humble/setup.bash
 source ~/tb3m_ws/install/setup.bash
 ros2 launch turtlebot3_manipulation_bringup hardware.launch.py
 ```
-啟動 log 出現 `patched v2` 才是新版。
+啟動 log 出現 `[tb3m_ws patched v2: write only on change]` 才是新版。
 測速度：`ros2 topic hz /joint_states`
 
 ## 還原
