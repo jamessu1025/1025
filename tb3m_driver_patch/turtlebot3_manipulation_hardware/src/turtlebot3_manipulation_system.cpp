@@ -270,63 +270,90 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::read(
   return hardware_interface::return_type::OK;
 }
 
+// =====================================================================
+// write()：ros2_control 每一輪都會呼叫一次，負責把「指令」送給 OpenCR。
+//
+// [tb3m_ws patch v2] 為什麼要改：
+//   Pi 跟 OpenCR 每通訊一次（送出 + 等回覆）約 31 ms。
+//   原廠版每一輪固定送 6 次（心跳、輪子、關節值、關節旗標、夾爪值、夾爪旗標），
+//   再加上 read() 讀 1 次，共 7 次 × 31 ms ≈ 0.22 s → /joint_states 只有約 4.5 Hz。
+//
+// 改法只有一條規則：「指令沒變就不送」。送出的封包內容跟原廠完全一樣。
+//   - 心跳：最多每 0.1 秒送一次
+//   - 輪子：速度有變才送；輪子在動時，每 0.2 秒再補送一次
+//   - 關節、夾爪：指令有變才送
+// 實測結果：/joint_states 4.5 Hz → 20 幾 Hz。
+//
+// （第 1 版曾把關節＋夾爪＋旗標合成一次 22 bytes 寫入，OpenCR 回覆太慢，
+//   遲到的回覆被下一次通訊誤收 → stack smashing 崩潰，所以第 2 版拿掉了。）
+// 原廠檔案備份在 turtlebot3_manipulation_system.cpp.orig
+// =====================================================================
 hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
+  // 只在第一次呼叫時印一行 log。看到 "patched v2" 就代表載入的是這個改過的版本
   RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands [tb3m_ws patched v2: write only on change]");
-  // [tb3m_ws patch] Every OpenCR transaction costs ~31 ms on this robot. The original code
-  // did 6 writes per cycle (heartbeat, wheels, joints, joints flag, gripper, gripper flag)
-  // + 1 read => ~4.5 Hz. Now:
-  //   - heartbeat at most every 100 ms
-  //   - wheels only when the command changes (re-sent every 200 ms while non-zero)
-  //   - joints / gripper only when their command changes (same packets as the original;
-  //     an earlier version merged them into one 22-byte write, which caused late replies
-  //     and a DynamixelSDK rx overflow -> stack smashing)
-  // Original file kept as turtlebot3_manipulation_system.cpp.orig
-  using namespace std::chrono_literals;
-  const auto now = std::chrono::steady_clock::now();
-  constexpr double EPS = 1e-5;
 
+  using namespace std::chrono_literals;                   // 讓程式可以直接寫 100ms、200ms 這種時間
+  const auto now = std::chrono::steady_clock::now();      // 現在的時間（用來算「距離上次送過了多久」）
+  constexpr double EPS = 1e-5;                            // 門檻：兩個數字差超過 0.00001 才算「有變」
+                                                          // （小數在電腦裡會有極小誤差，不能直接用 == 比）
+
+  // ---------- 1. 心跳 ----------
+  // OpenCR 要定期收到心跳，才知道 Pi 還活著。原廠每輪都送，這裡改成最多每 0.1 秒送一次。
   if (now - last_hb_time_ >= 100ms) {
-    opencr_->send_heartbeat(heartbeat_++);
-    last_hb_time_ = now;
+    opencr_->send_heartbeat(heartbeat_++);                // 送心跳（每次數字 +1）
+    last_hb_time_ = now;                                  // 記下這次送的時間
   }
 
+  // ---------- 2. 輪子 ----------
+  // wheel_changed：這輪的輪速指令跟上次送出的是否不同
+  //   「!have_last_wheel_cmd_」= 從來沒送過 → 一定要送第一次
+  //   「||」是「或」：前後任一個成立，整句就成立
   bool wheel_changed = !have_last_wheel_cmd_ ||
     last_wheel_cmd_.size() != dxl_wheel_commands_.size();
-  bool wheel_moving = false;
-  for (size_t i = 0; i < dxl_wheel_commands_.size(); i++) {
+  bool wheel_moving = false;                              // 輪子現在是否在動（速度不是 0）
+  for (size_t i = 0; i < dxl_wheel_commands_.size(); i++) {   // 逐一檢查每個輪子（左、右）
+    // 跟上次送的速度差超過門檻 → 算有變
     if (!wheel_changed && std::abs(dxl_wheel_commands_[i] - last_wheel_cmd_[i]) > EPS) {
       wheel_changed = true;
     }
+    // 速度不是 0 → 輪子在動
     if (std::abs(dxl_wheel_commands_[i]) > EPS) {wheel_moving = true;}
   }
+  // 有變就送；或是輪子在動、而且距離上次送已經超過 0.2 秒，也補送一次
+  // （補送是保險：萬一 OpenCR 太久沒收到輪子指令，可能會自己停車）
   if (wheel_changed || (wheel_moving && now - last_wheel_time_ >= 200ms)) {
     if (opencr_->set_wheel_velocities(dxl_wheel_commands_) == false) {
-      RCLCPP_ERROR(logger, "Can't control wheels");
+      RCLCPP_ERROR(logger, "Can't control wheels");       // 送失敗：不更新紀錄，下一輪會自動再送
     } else {
-      last_wheel_cmd_ = dxl_wheel_commands_;
+      last_wheel_cmd_ = dxl_wheel_commands_;              // 送成功：記住這次送了什麼
       have_last_wheel_cmd_ = true;
-      last_wheel_time_ = now;
+      last_wheel_time_ = now;                             // 也記住送的時間
     }
   }
 
-  // joints: only when changed (same 2 transactions as the original: values + write flag)
+  // ---------- 3. 手臂關節（joint1 ~ joint4）----------
+  // 4 個關節角度只要有任何一個跟上次不同，就要送
   bool joints_changed = !have_last_arm_cmd_ ||
     last_joint_cmd_.size() != dxl_joint_commands_.size();
+  // 「!joints_changed &&」：一旦發現有變就不用再比下去了
   for (size_t i = 0; !joints_changed && i < dxl_joint_commands_.size(); i++) {
     if (std::abs(dxl_joint_commands_[i] - last_joint_cmd_[i]) > EPS) {joints_changed = true;}
   }
   if (joints_changed) {
+    // 用原廠的函式送：先送 4 個目標角度，再送「照做」旗標（共 2 次通訊，跟原廠一樣）
     if (opencr_->set_joint_positions(dxl_joint_commands_) == false) {
-      RCLCPP_ERROR(logger, "Can't control joints");
+      RCLCPP_ERROR(logger, "Can't control joints");       // 送失敗：下一輪會自動再送
     } else {
-      last_joint_cmd_ = dxl_joint_commands_;
+      last_joint_cmd_ = dxl_joint_commands_;              // 送成功：記住這次送的角度
       have_last_arm_cmd_ = true;
     }
   }
+  // 手臂不動的時候，上面整段都不會送東西 → 這就是變快的主要原因
 
-  // gripper: only when changed
+  // ---------- 4. 夾爪 ----------
+  // 夾爪目標位置有變（或從來沒送過）才送
   if (!have_last_gripper_cmd_ || std::abs(dxl_gripper_commands_[0] - last_gripper_cmd_) > EPS) {
     if (opencr_->set_gripper_position(dxl_gripper_commands_[0]) == false) {
       RCLCPP_ERROR(logger, "Can't control gripper");

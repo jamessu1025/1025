@@ -77,10 +77,12 @@ private:
   std::string usb_port_;
   uint32_t baud_rate_;
   uint8_t heartbeat_;
-  // [tb3m_ws patch] only send commands when they change
-  std::vector<double> last_wheel_cmd_, last_joint_cmd_;
-  double last_gripper_cmd_ = 0.0;
+  // [tb3m_ws patch] 「有變才送」需要記住上一次送了什麼、什麼時候送的
+  std::vector<double> last_wheel_cmd_, last_joint_cmd_;   // 上次送出的輪速、關節角度
+  double last_gripper_cmd_ = 0.0;                         // 上次送出的夾爪位置
+  // 是否「曾經送過」：一開始都是 false，確保第一輪一定會送
   bool have_last_arm_cmd_ = false, have_last_wheel_cmd_ = false, have_last_gripper_cmd_ = false;
+  // 上次送心跳、送輪速的時間（用來算「過了多久」）
   std::chrono::steady_clock::time_point last_hb_time_{}, last_wheel_time_{};
 
   std::array<int32_t, 4> joints_acceleration_;
