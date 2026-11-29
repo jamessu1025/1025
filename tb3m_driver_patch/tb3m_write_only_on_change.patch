@@ -1,30 +1,30 @@
 --- a/src/turtlebot3_manipulation_system.cpp
 +++ b/src/turtlebot3_manipulation_system.cpp
-@@ -273,19 +273,56 @@
+@@ -273,20 +273,67 @@
  hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
    const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
  {
 -  RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands");
 -  opencr_->send_heartbeat(heartbeat_++);
-+  RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands [tb3m_ws patched: write only on change]");
++  RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands [tb3m_ws patched v2: write only on change, no combined write]");
 +  // [tb3m_ws patch] Every OpenCR transaction costs ~31 ms on this robot. The original code
 +  // did 6 writes per cycle (heartbeat, wheels, joints, joints flag, gripper, gripper flag)
 +  // + 1 read => ~4.5 Hz. Now:
 +  //   - heartbeat at most every 100 ms
 +  //   - wheels only when the command changes (re-sent every 200 ms while non-zero)
-+  //   - joints + gripper + flags in ONE write, and only when a command changes
++  //   - joints / gripper (stock writes) only when their command changes (v2: no combined write)
 +  // Original file kept as turtlebot3_manipulation_system.cpp.orig
 +  using namespace std::chrono_literals;
 +  const auto now = std::chrono::steady_clock::now();
 +  constexpr double EPS = 1e-5;
-
+ 
 -  if (opencr_->set_wheel_velocities(dxl_wheel_commands_) == false) {
 -    RCLCPP_ERROR(logger, "Can't control wheels");
 +  if (now - last_hb_time_ >= 100ms) {
 +    opencr_->send_heartbeat(heartbeat_++);
 +    last_hb_time_ = now;
    }
-
+ 
 -  if (opencr_->set_joint_positions(dxl_joint_commands_) == false) {
 -    RCLCPP_ERROR(logger, "Can't control joints");
 +  bool wheel_changed = !have_last_wheel_cmd_ ||
@@ -35,7 +35,7 @@
 +      wheel_changed = true;
 +    }
 +    if (std::abs(dxl_wheel_commands_[i]) > EPS) {wheel_moving = true;}
-+  }
+   }
 +  if (wheel_changed || (wheel_moving && now - last_wheel_time_ >= 200ms)) {
 +    if (opencr_->set_wheel_velocities(dxl_wheel_commands_) == false) {
 +      RCLCPP_ERROR(logger, "Can't control wheels");
@@ -44,82 +44,44 @@
 +      have_last_wheel_cmd_ = true;
 +      last_wheel_time_ = now;
 +    }
-   }
-
++  }
++
++  // [tb3m_ws patch v2] No combined write: a 22-byte write was too slow for OpenCR
++  // ("no status packet" -> crash). Use the stock writes, but only when the command changes.
++  bool joints_changed = !have_last_arm_cmd_ ||
++    last_joint_cmd_.size() != dxl_joint_commands_.size();
++  for (size_t i = 0; !joints_changed && i < dxl_joint_commands_.size(); i++) {
++    if (std::abs(dxl_joint_commands_[i] - last_joint_cmd_[i]) > EPS) {joints_changed = true;}
++  }
++  bool gripper_changed = !have_last_arm_cmd_ ||
++    std::abs(dxl_gripper_commands_[0] - last_gripper_cmd_) > EPS;
+ 
 -  if (opencr_->set_gripper_position(dxl_gripper_commands_[0]) == false) {
 -    RCLCPP_ERROR(logger, "Can't control gripper");
-+  bool arm_changed = !have_last_arm_cmd_ ||
-+    last_joint_cmd_.size() != dxl_joint_commands_.size() ||
-+    std::abs(dxl_gripper_commands_[0] - last_gripper_cmd_) > EPS;
-+  for (size_t i = 0; !arm_changed && i < dxl_joint_commands_.size(); i++) {
-+    if (std::abs(dxl_joint_commands_[i] - last_joint_cmd_[i]) > EPS) {arm_changed = true;}
-+  }
-+  if (arm_changed) {
-+    if (opencr_->set_joints_and_gripper(dxl_joint_commands_, dxl_gripper_commands_[0]) == false) {
-+      RCLCPP_ERROR(logger, "Can't control joints/gripper");
++  if (joints_changed) {
++    if (opencr_->set_joint_positions(dxl_joint_commands_) == false) {
++      RCLCPP_ERROR(logger, "Can't control joints");
 +    } else {
 +      last_joint_cmd_ = dxl_joint_commands_;
++    }
++  }
++  if (gripper_changed) {
++    if (opencr_->set_gripper_position(dxl_gripper_commands_[0]) == false) {
++      RCLCPP_ERROR(logger, "Can't control gripper");
++    } else {
 +      last_gripper_cmd_ = dxl_gripper_commands_[0];
-+      have_last_arm_cmd_ = true;
 +    }
    }
-
++  if (!last_joint_cmd_.empty()) {have_last_arm_cmd_ = true;}
+ 
    return hardware_interface::return_type::OK;
---- a/src/opencr.cpp
-+++ b/src/opencr.cpp
-@@ -14,6 +14,7 @@
- //
- // Author: Darby Lim
-
-+#include <cstring>
- #include "turtlebot3_manipulation_hardware/opencr.hpp"
-
- #include <unistd.h>
-@@ -554,6 +555,27 @@
-   dxl_sdk_wrapper_->write_byte(address, data);
  }
-
-+// [tb3m_ws patch] goal_position_joint_1..4 (200..215), goal_position_gripper (216..219),
-+// goal_position_write_joints (220), goal_position_write_gripper (221) are contiguous,
-+// so write them all at once instead of 4 separate transactions (~31 ms each).
-+bool OpenCR::set_joints_and_gripper(const std::vector<double> & radians, const double & meters)
-+{
-+  uint8_t buf[22] = {0};
-+  for (uint8_t i = 0; i < 4 && i < radians.size(); i++) {
-+    int32_t tick = convert_radian_to_tick(
-+      radians[i], opencr::joints::MAX_TICK, opencr::joints::MIN_TICK,
-+      opencr::joints::MAX_RADIAN, opencr::joints::MIN_RADIAN);
-+    std::memcpy(&buf[i * 4], &tick, 4);
-+  }
-+  int32_t gtick = convert_radian_to_tick(
-+    meters / opencr::grippers::RAD_TO_METER, opencr::joints::MAX_TICK, opencr::joints::MIN_TICK,
-+    opencr::joints::MAX_RADIAN, opencr::joints::MIN_RADIAN);
-+  std::memcpy(&buf[16], &gtick, 4);
-+  buf[20] = 1;  // goal_position_write_joints
-+  buf[21] = 1;  // goal_position_write_gripper
-+  return dxl_sdk_wrapper_->write(opencr_control_table.goal_position_joint_1.address, 22, &buf[0]);
-+}
-+
- void OpenCR::send_heartbeat(const uint8_t & count)
- {
-   this->write_byte(opencr_control_table.heartbeat.address, count);
---- a/include/turtlebot3_manipulation_hardware/opencr.hpp
-+++ b/include/turtlebot3_manipulation_hardware/opencr.hpp
-@@ -107,6 +107,8 @@
-   bool set_joint_profile_velocity(const std::array<int32_t, 4> & velocity);
-
-   bool set_gripper_position(const double & meters);
-+  // [tb3m_ws patch] joints + gripper + both write flags in ONE transaction (addr 200..221)
-+  bool set_joints_and_gripper(const std::vector<double> & radians, const double & meters);
-   bool set_gripper_profile_acceleration(const int32_t & acceleration);
-   bool set_gripper_profile_velocity(const int32_t & velocity);
-
 --- a/include/turtlebot3_manipulation_hardware/turtlebot3_manipulation_system.hpp
 +++ b/include/turtlebot3_manipulation_hardware/turtlebot3_manipulation_system.hpp
 @@ -17,6 +17,7 @@
  #ifndef TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
  #define TURTLEBOT3_MANIPULATION_HARDWARE__TURTLEBOT3_MANIPULATION_SYSTEM_HPP_
-
+ 
 +#include <chrono>
  #include <memory>
  #include <string>
@@ -133,6 +95,6 @@
 +  double last_gripper_cmd_ = 0.0;
 +  bool have_last_arm_cmd_ = false, have_last_wheel_cmd_ = false;
 +  std::chrono::steady_clock::time_point last_hb_time_{}, last_wheel_time_{};
-
+ 
    std::array<int32_t, 4> joints_acceleration_;
    std::array<int32_t, 4> joints_velocity_;

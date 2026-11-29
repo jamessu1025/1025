@@ -273,13 +273,13 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::read(
 hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
-  RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands [tb3m_ws patched: write only on change]");
+  RCLCPP_INFO_ONCE(logger, "Start to write wheels and manipulator commands [tb3m_ws patched v2: write only on change, no combined write]");
   // [tb3m_ws patch] Every OpenCR transaction costs ~31 ms on this robot. The original code
   // did 6 writes per cycle (heartbeat, wheels, joints, joints flag, gripper, gripper flag)
   // + 1 read => ~4.5 Hz. Now:
   //   - heartbeat at most every 100 ms
   //   - wheels only when the command changes (re-sent every 200 ms while non-zero)
-  //   - joints + gripper + flags in ONE write, and only when a command changes
+  //   - joints / gripper (stock writes) only when their command changes (v2: no combined write)
   // Original file kept as turtlebot3_manipulation_system.cpp.orig
   using namespace std::chrono_literals;
   const auto now = std::chrono::steady_clock::now();
@@ -309,21 +309,31 @@ hardware_interface::return_type TurtleBot3ManipulationSystemHardware::write(
     }
   }
 
-  bool arm_changed = !have_last_arm_cmd_ ||
-    last_joint_cmd_.size() != dxl_joint_commands_.size() ||
-    std::abs(dxl_gripper_commands_[0] - last_gripper_cmd_) > EPS;
-  for (size_t i = 0; !arm_changed && i < dxl_joint_commands_.size(); i++) {
-    if (std::abs(dxl_joint_commands_[i] - last_joint_cmd_[i]) > EPS) {arm_changed = true;}
+  // [tb3m_ws patch v2] No combined write: a 22-byte write was too slow for OpenCR
+  // ("no status packet" -> crash). Use the stock writes, but only when the command changes.
+  bool joints_changed = !have_last_arm_cmd_ ||
+    last_joint_cmd_.size() != dxl_joint_commands_.size();
+  for (size_t i = 0; !joints_changed && i < dxl_joint_commands_.size(); i++) {
+    if (std::abs(dxl_joint_commands_[i] - last_joint_cmd_[i]) > EPS) {joints_changed = true;}
   }
-  if (arm_changed) {
-    if (opencr_->set_joints_and_gripper(dxl_joint_commands_, dxl_gripper_commands_[0]) == false) {
-      RCLCPP_ERROR(logger, "Can't control joints/gripper");
+  bool gripper_changed = !have_last_arm_cmd_ ||
+    std::abs(dxl_gripper_commands_[0] - last_gripper_cmd_) > EPS;
+
+  if (joints_changed) {
+    if (opencr_->set_joint_positions(dxl_joint_commands_) == false) {
+      RCLCPP_ERROR(logger, "Can't control joints");
     } else {
       last_joint_cmd_ = dxl_joint_commands_;
-      last_gripper_cmd_ = dxl_gripper_commands_[0];
-      have_last_arm_cmd_ = true;
     }
   }
+  if (gripper_changed) {
+    if (opencr_->set_gripper_position(dxl_gripper_commands_[0]) == false) {
+      RCLCPP_ERROR(logger, "Can't control gripper");
+    } else {
+      last_gripper_cmd_ = dxl_gripper_commands_[0];
+    }
+  }
+  if (!last_joint_cmd_.empty()) {have_last_arm_cmd_ = true;}
 
   return hardware_interface::return_type::OK;
 }

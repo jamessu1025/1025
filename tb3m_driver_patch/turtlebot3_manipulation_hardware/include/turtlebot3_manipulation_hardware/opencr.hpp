@@ -107,8 +107,6 @@ public:
   bool set_joint_profile_velocity(const std::array<int32_t, 4> & velocity);
 
   bool set_gripper_position(const double & meters);
-  // [tb3m_ws patch] joints + gripper + both write flags in ONE transaction (addr 200..221)
-  bool set_joints_and_gripper(const std::vector<double> & radians, const double & meters);
   bool set_gripper_profile_acceleration(const int32_t & acceleration);
   bool set_gripper_profile_velocity(const int32_t & velocity);
 

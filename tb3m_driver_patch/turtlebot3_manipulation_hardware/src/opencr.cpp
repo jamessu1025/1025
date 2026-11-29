@@ -14,7 +14,6 @@
 //
 // Author: Darby Lim
 
-#include <cstring>
 #include "turtlebot3_manipulation_hardware/opencr.hpp"
 
 #include <unistd.h>
@@ -553,27 +552,6 @@ uint8_t OpenCR::read_byte(const uint16_t & address)
 void OpenCR::write_byte(const uint16_t & address, uint8_t data)
 {
   dxl_sdk_wrapper_->write_byte(address, data);
-}
-
-// [tb3m_ws patch] goal_position_joint_1..4 (200..215), goal_position_gripper (216..219),
-// goal_position_write_joints (220), goal_position_write_gripper (221) are contiguous,
-// so write them all at once instead of 4 separate transactions (~31 ms each).
-bool OpenCR::set_joints_and_gripper(const std::vector<double> & radians, const double & meters)
-{
-  uint8_t buf[22] = {0};
-  for (uint8_t i = 0; i < 4 && i < radians.size(); i++) {
-    int32_t tick = convert_radian_to_tick(
-      radians[i], opencr::joints::MAX_TICK, opencr::joints::MIN_TICK,
-      opencr::joints::MAX_RADIAN, opencr::joints::MIN_RADIAN);
-    std::memcpy(&buf[i * 4], &tick, 4);
-  }
-  int32_t gtick = convert_radian_to_tick(
-    meters / opencr::grippers::RAD_TO_METER, opencr::joints::MAX_TICK, opencr::joints::MIN_TICK,
-    opencr::joints::MAX_RADIAN, opencr::joints::MIN_RADIAN);
-  std::memcpy(&buf[16], &gtick, 4);
-  buf[20] = 1;  // goal_position_write_joints
-  buf[21] = 1;  // goal_position_write_gripper
-  return dxl_sdk_wrapper_->write(opencr_control_table.goal_position_joint_1.address, 22, &buf[0]);
 }
 
 void OpenCR::send_heartbeat(const uint8_t & count)
